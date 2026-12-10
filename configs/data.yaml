@@ -1,0 +1,8 @@
+# Data pipeline settings (clinical-posttrain data --config configs/data.yaml).
+# Excluded topics live in configs/exclude_topics.local.yaml (not committed) and are
+# merged in by the run script once the corpus is chosen.
+min_words: 20
+max_words: 2000
+ngram: 13
+val_fraction: 0.02
+salt: v1
