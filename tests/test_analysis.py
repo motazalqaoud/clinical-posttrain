@@ -242,3 +242,13 @@ def test_discover_and_score_run(tmp_path):
         "path": str(run / "sft" / "checkpoint-5"),
     }
     assert checkpoints.score_run(run, [cfg], runner=runner, build=lambda s: s) == 0  # no rescoring
+
+
+def test_build_index_skips_boilerplate():
+    stock = "which of the following is the most appropriate next step in management now"
+    evals = [f"case {i} {stock}" for i in range(4)] + ["a rare unique phrase " * 4]
+    strict = cont.build_index(evals, n=8)
+    relaxed = cont.build_index(evals, n=8, max_shared=2)
+    gram = tuple(stock.split()[:8])
+    assert gram in strict and gram not in relaxed
+    assert tuple(("a rare unique phrase " * 2).split()) in relaxed

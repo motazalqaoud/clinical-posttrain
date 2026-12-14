@@ -112,17 +112,67 @@ def step_data(ctx: Any) -> None:
     mm = read(ctx.data / "processed" / "qa-v1" / "train.jsonl")
     random.Random(1).shuffle(mm)  # same order as v1
     n_mq_grpo = 8 if ctx.preflight or ctx.smoke else 2_000
-    n_mm_sft = 100 if ctx.preflight else (30 if ctx.smoke else 10_000)
     n_mm_grpo = 8 if ctx.preflight or ctx.smoke else 2_000
     grpo = medqa[:n_mq_grpo] + mm[len(mm) - n_mm_grpo :]
-    sft_mq = medqa[n_mq_grpo:] if not ctx.preflight else medqa[n_mq_grpo : n_mq_grpo + 100]
-    sft = sft_mq + mm[:n_mm_sft]
-    log(
-        f"v2 training sets: SFT {len(sft)} ({len(sft_mq)} MedQA, {n_mm_sft} MedMCQA), "
-        f"GRPO {len(grpo)} prompts"
-    )
-    write(ctx.data / "train_sft_v2.jsonl", sft)
     write(ctx.data / "train_grpo_v2.jsonl", grpo)
+    build_sft(ctx)
+
+
+def build_sft(ctx: Any) -> None:
+    """SFT set: MedQA train decontaminated with stock exam phrasing ignored (n-grams
+    found in more than 2 eval items), minus every GRPO prompt, plus 10,000 MedMCQA.
+
+    The strict rule (any shared 13-gram) removed 2,034 of 6,486 MedQA training
+    questions while the item-level check found 11 truly overlapping test items; the
+    relaxed rule keeps the real removals, and the item-level check confirms none
+    remain."""
+    import yaml
+
+    from clinical_posttrain.data import qa
+    from clinical_posttrain.data.contamination import before_after
+    from clinical_posttrain.data.pipeline import PipelineConfig, run
+
+    read, write = V1["read_jsonl"], V1["write_jsonl"]
+    topics = yaml.safe_load(ctx.topics.read_text()) or []
+    evals = {e: read(ctx.data / "evals" / f"{e}.jsonl") for e in EVALS}
+    eval_texts = [qa.to_text(r) for rows in evals.values() for r in rows]
+    cfg = PipelineConfig(
+        min_words=5,
+        max_words=1000,
+        exclude_topics=topics,
+        ngram=13,
+        decontam_max_shared=2,
+        val_fraction=0.0,
+        salt="v2-medqa",
+    )
+    out = ctx.data / "processed" / "medqa-train-v2-relaxed"
+    manifest = run(ctx.data / "interim" / "medqa_train.jsonl", eval_texts, out, cfg)
+    log(f"MedQA train, relaxed decontamination: {manifest['counts']}")
+    items = {n: {r["id"]: qa.to_text(r) for r in rows} for n, rows in evals.items()}
+    cont = before_after(
+        items,
+        lambda: (r["text"] for r in read(ctx.data / "interim" / "medqa_train.jsonl")),
+        lambda: (r["text"] for r in read(out / "train.jsonl")),
+    )
+    (ctx.work / "contamination-medqa-train-relaxed.json").write_text(json.dumps(cont, indent=2))
+    log(f"MedQA train contamination after relaxed rule: {cont}")
+    leaked = {k: v["contaminated_after"] for k, v in cont.items() if v["contaminated_after"]}
+    if leaked:
+        raise RuntimeError(f"relaxed decontamination left contaminated eval items: {leaked}")
+
+    grpo_ids = {r["id"] for r in read(ctx.data / "train_grpo_v2.jsonl")}
+    medqa = [r for r in read(out / "train.jsonl") if r["id"] not in grpo_ids]
+    random.Random(3).shuffle(medqa)
+    mm = read(ctx.data / "processed" / "qa-v1" / "train.jsonl")
+    random.Random(1).shuffle(mm)  # same order as v1; GRPO uses the tail
+    n_mm = 100 if ctx.preflight else (30 if ctx.smoke else 10_000)
+    if ctx.preflight:
+        medqa = medqa[:100]
+    sft = medqa + mm[:n_mm]
+    write(ctx.data / "train_sft_v2.jsonl", sft)
+    log(
+        f"v2 SFT set: {len(sft)} ({len(medqa)} MedQA, {n_mm} MedMCQA); GRPO {len(grpo_ids)} prompts"
+    )
 
 
 def step_baselines(ctx: Any, reuse: str | None) -> None:
@@ -289,10 +339,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reuse-baselines", default=None)
     ap.add_argument("--v1-run", default=None, help="runs/v1 of experiment v1, for the table")
     ap.add_argument("--arms", default="v2a,v2b")
+    ap.add_argument(
+        "--refresh-sft",
+        action="store_true",
+        help="rebuild only the SFT set (relaxed decontamination) and exit",
+    )
     ap.add_argument("--exclude-topics", default=None)
     ap.add_argument("--allow-no-filter", action="store_true")
     args = ap.parse_args(argv)
+    if args.refresh_sft:  # data only: no GPU needed
+        # run_path hands back a copy of v1's globals; patch the ones Ctx actually uses.
+        V1["Ctx"].__init__.__globals__["gpu_profile"] = lambda smoke: {
+            "cuda": False,
+            "name": "cpu",
+            "memory_gb": 0.0,
+            "bf16": False,
+            "lora": False,
+        }
     ctx = V1["Ctx"](args)
+    if args.refresh_sft:
+        old = ctx.data / "train_sft_v2.jsonl"
+        if old.exists():
+            shutil.copy(old, ctx.data / "train_sft_v2.strict.jsonl")
+        build_sft(ctx)
+        return 0
     steps: list[tuple[str, Any]] = [
         ("data", lambda: step_data(ctx)),
         ("baselines", lambda: step_baselines(ctx, args.reuse_baselines)),

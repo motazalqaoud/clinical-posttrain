@@ -34,6 +34,9 @@ class PipelineConfig:
     # 0.3 to 0.5, other languages and tables of numbers near 0. 0 turns the check off.
     min_english_ratio: float = 0.0
     ngram: int = 13
+    # Ignore eval n-grams shared by more than this many eval items (stock phrasing);
+    # 0 keeps every n-gram (strictest).
+    decontam_max_shared: int = 0
     val_fraction: float = 0.02
     salt: str = "v1"
 
@@ -185,7 +188,7 @@ def run(
 
     staged = list(dedup(filter_records(counted(read_jsonl(source)), cfg, counts), counts))
     clean, counts["contaminated"] = decontaminate(
-        staged, build_index(eval_texts, cfg.ngram), n=cfg.ngram
+        staged, build_index(eval_texts, cfg.ngram, cfg.decontam_max_shared), n=cfg.ngram
     )
 
     splits: dict[str, list[dict[str, Any]]] = {"train": [], "validation": []}

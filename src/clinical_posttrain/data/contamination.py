@@ -22,13 +22,25 @@ def ngrams(tokens: list[str], n: int) -> set[tuple[str, ...]]:
     return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
 
 
-def build_index(texts: Iterable[str], n: int = 13) -> set[tuple[str, ...]]:
-    """All word n-grams in the corpus. Fine for tests and moderate corpora; swap for a
-    Bloom filter or suffix array at full scale."""
-    index: set[tuple[str, ...]] = set()
+def build_index(texts: Iterable[str], n: int = 13, max_shared: int = 0) -> set[tuple[str, ...]]:
+    """All word n-grams in the texts. Fine for eval sets and moderate corpora; swap for a
+    Bloom filter or suffix array at full scale.
+
+    ``max_shared`` > 0 leaves out n-grams found in more than that many different texts.
+    Exam questions share stock phrasing ("which of the following is the most
+    appropriate next step in management"); an n-gram that many eval items contain is
+    boilerplate, not leakage, and would otherwise remove every training question that
+    uses it."""
+    if max_shared <= 0:
+        index: set[tuple[str, ...]] = set()
+        for text in texts:
+            index |= ngrams(normalise(text), n)
+        return index
+    seen: dict[tuple[str, ...], int] = {}
     for text in texts:
-        index |= ngrams(normalise(text), n)
-    return index
+        for g in ngrams(normalise(text), n):
+            seen[g] = seen.get(g, 0) + 1
+    return {g for g, c in seen.items() if c <= max_shared}
 
 
 @dataclass
