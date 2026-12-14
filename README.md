@@ -129,6 +129,27 @@ clinical-posttrain trace runs/v1 medqa 1200 1300        # is it noise, where, wh
 clinical-posttrain report runs/v1                       # report.md, analysis.json, dashboard.html
 ```
 
+## Reproduce experiment v1
+
+`experiments/v1/run.py` produces every result in one run on one GPU: data and
+contamination report, baselines (Qwen2.5 0.5B, 1.5B and 7B Instruct and a random
+guesser on MedQA, PubMedQA and MedMCQA dev), SFT then GRPO of Qwen2.5-1.5B-Instruct on
+decontaminated MedMCQA train, every checkpoint scored on all three sets, the report and
+a results table. It adapts to the GPU (bf16 or fp16, LoRA under 30 GB) and skips steps
+already done if restarted.
+
+```bash
+python experiments/v1/run.py --work work-v1 --preflight   # every step in miniature
+python experiments/v1/run.py --work work-v1               # the real run
+python experiments/v1/run.py --work /tmp/v1 --smoke --allow-no-filter   # offline, CPU
+```
+
+On a Slurm cluster, from the folder holding both repositories:
+`bash clinical-posttrain/scripts/slurm/setup.sh` once on a login node, then
+`bash clinical-posttrain/scripts/slurm/submit.sh` (a preflight job, then the full run
+if it passes). Results: `work-v1/RESULTS.md` and `work-v1/results-v1.tgz` (no weights,
+machine paths removed).
+
 ## What the analysis computes
 
 | Question | Method |

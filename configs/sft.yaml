@@ -31,7 +31,7 @@ trainer:                        # passed to trl.SFTConfig as is
   gradient_accumulation_steps: 2
   learning_rate: 2.0e-5
   lr_scheduler_type: cosine
-  warmup_ratio: 0.03
+  warmup_steps: 0.03             # a fraction of total steps (transformers 5)
   max_length: 1024
   bf16: true
   gradient_checkpointing: true
