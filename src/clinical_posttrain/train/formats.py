@@ -1,0 +1,103 @@
+"""Training records for each stage, built from rows in the common QA format.
+
+The prompt is the same one clinical-eval uses to score multiple-choice items, so the
+model is trained and evaluated on one format and a score change is not a format change.
+
+- SFT: conversational prompt and completion (``{"prompt": [user], "completion":
+  [assistant]}``), so the loss covers the answer only. Corpus text, if mixed in, goes
+  in as ``{"text": ...}`` in a separate file (``format: text``).
+- DPO: the correct letter is chosen, one wrong letter is rejected. The wrong letter is
+  picked from the row's id, so the pairs are the same on every run.
+- GRPO: the prompt plus the answer key; the reward functions read the key.
+
+Every record keeps ``id`` (and ``category``), so a checkpoint's change in score can be
+traced back to the examples it was trained on.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+from collections.abc import Iterable
+from typing import Any
+
+Row = dict[str, Any]
+
+# Identical to clinical_eval.suites.mcqa.PROMPT (checked in the tests when installed).
+PROMPT = (
+    "Answer the multiple-choice question. Reply with the letter of the single best "
+    "option and nothing else.\n\nQuestion: {question}\n\n{options}\n\nAnswer:"
+)
+
+
+def format_prompt(question: str, options: dict[str, str]) -> str:
+    opts = "\n".join(f"{k}. {v}" for k, v in sorted(options.items()))
+    return PROMPT.format(question=question, options=opts)
+
+
+def _user(row: Row) -> list[dict[str, str]]:
+    return [{"role": "user", "content": format_prompt(row["question"], row["options"])}]
+
+
+def _keep(row: Row) -> dict[str, str]:
+    return {"id": str(row["id"]), "category": str(row.get("category", "default"))}
+
+
+def sft_record(row: Row) -> Row:
+    return {
+        **_keep(row),
+        "prompt": _user(row),
+        "completion": [{"role": "assistant", "content": row["answer"]}],
+    }
+
+
+def sft_text_record(row: Row) -> Row:
+    """Plain text form, for mixing QA with corpus text in one language-model stage."""
+    return {
+        **_keep(row),
+        "text": format_prompt(row["question"], row["options"]) + " " + row["answer"],
+    }
+
+
+def wrong_letter(row: Row, salt: str = "dpo") -> str:
+    wrong = sorted(k for k in row["options"] if k != row["answer"])
+    h = int(hashlib.sha256(f"{salt}:{row['id']}".encode()).hexdigest()[:8], 16)
+    return wrong[h % len(wrong)]
+
+
+def dpo_record(row: Row, salt: str = "dpo") -> Row:
+    return {
+        **_keep(row),
+        "prompt": _user(row),
+        "chosen": [{"role": "assistant", "content": row["answer"]}],
+        "rejected": [{"role": "assistant", "content": wrong_letter(row, salt)}],
+    }
+
+
+def grpo_record(row: Row) -> Row:
+    return {
+        **_keep(row),
+        "prompt": _user(row),
+        "answer": row["answer"],
+        "letters": "".join(sorted(row["options"])),
+    }
+
+
+BUILDERS = {"sft": sft_record, "sft_text": sft_text_record, "dpo": dpo_record, "grpo": grpo_record}
+
+
+def build(rows: Iterable[Row], stage: str) -> list[Row]:
+    if stage not in BUILDERS:
+        raise ValueError(f"unknown stage {stage!r}; expected one of {sorted(BUILDERS)}")
+    return [BUILDERS[stage](r) for r in rows]
+
+
+def epoch_order(records: list[Row], epochs: int, seed: int) -> list[Row]:
+    """Shuffle once per epoch with a fixed seed and concatenate. Training reads this
+    order front to back, so the examples behind any step are known exactly."""
+    order: list[Row] = []
+    for epoch in range(epochs):
+        batch = list(records)
+        random.Random(f"{seed}:{epoch}").shuffle(batch)
+        order += batch
+    return order

@@ -2,14 +2,14 @@
 
 Stages, each counted in the manifest so the data card can report them:
 
-1. filter: length bounds and excluded topics
+1. filter: length bounds, language (share of common English words) and excluded topics
 2. dedup: exact duplicates after normalisation
 3. decontaminate: drop records sharing an n-gram with any eval set
 4. split: deterministic train/validation split by hashed id
 5. version: SHA-256 of every output file, recorded in ``manifest.json``
 
-Download and language identification are added once the source corpus is chosen
-(licence check first).
+Download is a separate step (``clinical-posttrain fetch``) so the pipeline itself never
+touches the network and gives the same output for the same input.
 """
 
 from __future__ import annotations
@@ -30,6 +30,9 @@ class PipelineConfig:
     min_words: int = 20
     max_words: int = 2000
     exclude_topics: list[str] = field(default_factory=list)
+    # Share of words that are common English function words; English prose sits near
+    # 0.3 to 0.5, other languages and tables of numbers near 0. 0 turns the check off.
+    min_english_ratio: float = 0.0
     ngram: int = 13
     val_fraction: float = 0.02
     salt: str = "v1"
@@ -57,6 +60,64 @@ def _topic_pattern(terms: list[str]) -> re.Pattern[str] | None:
     return re.compile(r"\b(" + "|".join(re.escape(t) for t in terms) + ")", re.IGNORECASE)
 
 
+_ENGLISH = frozenset(
+    [
+        "the",
+        "of",
+        "and",
+        "to",
+        "in",
+        "a",
+        "is",
+        "that",
+        "for",
+        "with",
+        "as",
+        "on",
+        "was",
+        "by",
+        "are",
+        "be",
+        "this",
+        "from",
+        "or",
+        "an",
+        "at",
+        "were",
+        "it",
+        "which",
+        "not",
+        "have",
+        "has",
+        "been",
+        "these",
+        "than",
+        "we",
+        "our",
+        "their",
+        "more",
+        "who",
+        "may",
+        "can",
+        "after",
+        "between",
+        "patients",
+        "study",
+        "during",
+        "most",
+        "all",
+        "both",
+        "also",
+        "there",
+    ]
+)
+
+
+def english_ratio(text: str) -> float:
+    words = normalise(text)
+    return sum(w in _ENGLISH for w in words) / len(words) if words else 0.0
+
+
 def filter_records(
     records: Iterable[dict[str, Any]], cfg: PipelineConfig, counts: dict[str, int]
 ) -> Iterator[dict[str, Any]]:
@@ -67,6 +128,8 @@ def filter_records(
             counts["too_short"] += 1
         elif words > cfg.max_words:
             counts["too_long"] += 1
+        elif cfg.min_english_ratio and english_ratio(rec["text"]) < cfg.min_english_ratio:
+            counts["not_english"] += 1
         elif topic and topic.search(rec["text"]):
             counts["excluded_topic"] += 1
         else:
@@ -106,7 +169,14 @@ def run(
     cfg = cfg or PipelineConfig()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    counts = {"input": 0, "too_short": 0, "too_long": 0, "excluded_topic": 0, "duplicate": 0}
+    counts = {
+        "input": 0,
+        "too_short": 0,
+        "too_long": 0,
+        "not_english": 0,
+        "excluded_topic": 0,
+        "duplicate": 0,
+    }
 
     def counted(records: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         for rec in records:
@@ -127,6 +197,18 @@ def run(
         path = out_dir / f"{name}.jsonl"
         files[name] = {"records": write_jsonl(path, recs), "sha256": sha256_file(path)}
 
-    manifest = {"source": str(source), "config": vars(cfg), "counts": counts, "files": files}
+    config = {k: v for k, v in vars(cfg).items() if k != "exclude_topics"}
+    # The topic list is private: the manifest records how many terms and their hash only.
+    config["exclude_topics"] = {
+        "terms": len(cfg.exclude_topics),
+        "sha256": hashlib.sha256("\n".join(sorted(cfg.exclude_topics)).encode()).hexdigest(),
+    }
+    manifest = {
+        "source": str(source),
+        "source_sha256": sha256_file(source),
+        "config": config,
+        "counts": counts,
+        "files": files,
+    }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

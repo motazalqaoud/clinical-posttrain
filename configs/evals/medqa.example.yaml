@@ -1,0 +1,11 @@
+# Checkpoint eval: a clinical-eval config with a suite and seeds only; the checkpoint
+# is added as the system by `clinical-posttrain eval`. Copy per eval set, point `path`
+# at the licence-checked test split (common format, `clinical-posttrain qa`).
+name: medqa
+seeds: [0, 1, 2]
+suite:
+  kind: mcqa
+  name: medqa-test
+  path: ../../data/evals/medqa_test.jsonl
+exclude_topics_file: ../exclude_topics.local.yaml
+bootstrap: {level: 0.95, n_boot: 10000}

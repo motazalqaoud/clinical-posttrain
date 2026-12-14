@@ -1,0 +1,5 @@
+# How checkpoints are run during scoring (clinical-eval `hf` system options).
+temperature: 0.7   # sampled, so seeds differ and the seed spread is measured
+max_new_tokens: 4
+batch_size: 32
+device: cpu

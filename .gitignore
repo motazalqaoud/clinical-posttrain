@@ -17,3 +17,5 @@ dist/
 /wandb/
 configs/*.local.yaml
 .env
+/smoke/
+smoke-tmp/

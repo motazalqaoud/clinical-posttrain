@@ -8,7 +8,7 @@ corpus (how much leakage there was) and after decontamination (that it is gone).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -78,3 +78,56 @@ def decontaminate(
         else:
             kept.append(rec)
     return kept, dropped
+
+
+def check_stream(
+    eval_items: dict[str, str],
+    corpus_texts: Iterable[str],
+    *,
+    n: int = 13,
+    threshold: float = 0.5,
+) -> ContaminationReport:
+    """Same result as ``check(eval_items, build_index(corpus_texts, n))``, but only the
+    eval sets' n-grams are held in memory and the corpus is streamed once. This is the
+    form that scales to a full abstract corpus."""
+    item_grams = {k: ngrams(normalise(t), n) for k, t in eval_items.items()}
+    wanted: set[tuple[str, ...]] = set().union(*item_grams.values()) if item_grams else set()
+    hit: set[tuple[str, ...]] = set()
+    for text in corpus_texts:
+        tokens = normalise(text)
+        for i in range(len(tokens) - n + 1):
+            g = tuple(tokens[i : i + n])
+            if g in wanted:
+                hit.add(g)
+    report = ContaminationReport(n=n, threshold=threshold, total=len(eval_items))
+    for item_id, grams in item_grams.items():
+        share = len(grams & hit) / len(grams) if grams else 0.0
+        report.overlap[item_id] = round(share, 4)
+        if grams and share >= threshold:
+            report.contaminated.append(item_id)
+    return report
+
+
+def before_after(
+    eval_sets: dict[str, dict[str, str]],
+    raw_texts: Callable[[], Iterable[str]],
+    clean_texts: Callable[[], Iterable[str]],
+    *,
+    n: int = 13,
+    threshold: float = 0.5,
+) -> dict[str, dict[str, float | int]]:
+    """Contamination of each eval set against the raw corpus and the cleaned one.
+    The text sources are callables so each corpus can be streamed twice."""
+    out: dict[str, dict[str, float | int]] = {}
+    for name, items in eval_sets.items():
+        before = check_stream(items, raw_texts(), n=n, threshold=threshold)
+        after = check_stream(items, clean_texts(), n=n, threshold=threshold)
+        out[name] = {
+            "items": before.total,
+            "contaminated_before": len(before.contaminated),
+            "rate_before": round(before.rate, 4),
+            "contaminated_after": len(after.contaminated),
+            "rate_after": round(after.rate, 4),
+            "max_overlap_after": max(after.overlap.values(), default=0.0),
+        }
+    return out

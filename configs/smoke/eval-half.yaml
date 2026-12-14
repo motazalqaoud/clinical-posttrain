@@ -1,0 +1,10 @@
+# A second, smaller eval over the same items (first half), so the eval-mix analysis
+# has two evals to compare in the smoke run.
+name: smoke-mcqa-half
+seeds: [0, 1, 2]
+suite:
+  kind: mcqa
+  name: smoke-mcqa-half
+  path: ../../smoke/data/eval_mcqa.jsonl
+  limit: 12
+bootstrap: {level: 0.95, n_boot: 1000}

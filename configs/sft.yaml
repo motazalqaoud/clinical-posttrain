@@ -1,0 +1,37 @@
+# Stage 1: SFT on the decontaminated QA training split.
+# Template for the real run: fill the TODOs in January (base model after its licence
+# check, compute cap from Motaz). `clinical-posttrain plan configs/sft.yaml` prints the
+# steps, checkpoint cadence and cost check without training.
+run: v1
+stage: sft
+model: TODO-base-model          # Hub id or local path, about 1 to 3B parameters
+data:
+  train: ../data/processed/qa-v1/train.jsonl
+runs_dir: ../runs
+epochs: 2
+seed: 0
+min_checkpoints: 10             # at least 10 evaluated points per stage
+dtype: bfloat16
+# lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: all-linear}
+
+# Cost check. A paid run is refused until cap_usd and price_per_gpu_hour are set;
+# set `local: true` instead for a run on your own GPU.
+estimate:
+  params: 1.5e9                 # TODO: the chosen model's parameter count
+  tokens_per_example: 300       # prompt + answer, from the tokenised training split
+budget:
+  cap_usd: null                 # TODO: Motaz sets the cap (total for the project)
+  spent_usd: 0                  # update after each paid run
+  price_per_gpu_hour: null      # TODO: the provider's price for the GPU below
+  peak_tflops: 312              # bf16 dense peak of the GPU (A100: 312, H100 SXM: 989)
+  utilisation: 0.35
+
+trainer:                        # passed to trl.SFTConfig as is
+  per_device_train_batch_size: 16
+  gradient_accumulation_steps: 2
+  learning_rate: 2.0e-5
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.03
+  max_length: 1024
+  bf16: true
+  gradient_checkpointing: true

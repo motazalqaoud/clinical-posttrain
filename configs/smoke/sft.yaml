@@ -1,0 +1,15 @@
+# Offline smoke run, stage 1. Paths are relative to this file. CPU, a few seconds.
+run: smoke
+stage: sft
+model: ../../smoke/tiny-model
+data: {train: ../../smoke/processed/train.jsonl}
+runs_dir: ../../runs
+epochs: 6
+seed: 0
+min_checkpoints: 6
+budget: {local: true}
+trainer:
+  per_device_train_batch_size: 4
+  learning_rate: 0.003
+  max_length: 128
+  use_cpu: true

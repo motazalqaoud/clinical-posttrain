@@ -1,0 +1,16 @@
+# Offline smoke run, stage 2: preference pairs (right letter vs a fixed wrong one).
+run: smoke
+stage: dpo
+model: stage:sft
+data: {train: ../../smoke/processed/train.jsonl}
+runs_dir: ../../runs
+epochs: 2
+seed: 0
+min_checkpoints: 4
+budget: {local: true}
+trainer:
+  per_device_train_batch_size: 4
+  learning_rate: 0.0005
+  beta: 0.1
+  max_length: 128
+  use_cpu: true

@@ -1,6 +1,3 @@
-"""Training stages (TRL): SFT, then DPO or GRPO.
-
-Not written yet on purpose: the base model, corpus and compute cap are chosen first.
-The stages will read ``configs/sft.yaml`` and ``configs/grpo.yaml`` and save a
-checkpoint every ``save_steps`` so each stage has at least 10 evaluated points.
-"""
+"""Training stages with TRL: SFT, then DPO or GRPO (``stages.train``), the records
+each stage reads (``formats``), GRPO rewards (``rewards``) and the cost check that runs
+before any paid run (``budget``)."""

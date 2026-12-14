@@ -1,0 +1,6 @@
+# Pipeline settings for the synthetic smoke data (short items, so a low word floor).
+min_words: 5
+max_words: 2000
+ngram: 13
+val_fraction: 0.0
+salt: smoke

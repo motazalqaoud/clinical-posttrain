@@ -1,0 +1,9 @@
+# clinical-eval config for scoring smoke checkpoints: suite and seeds only; the
+# checkpoint is supplied as the system by `clinical-posttrain eval`.
+name: smoke-mcqa
+seeds: [0, 1, 2]
+suite:
+  kind: mcqa
+  name: smoke-mcqa
+  path: ../../smoke/data/eval_mcqa.jsonl
+bootstrap: {level: 0.95, n_boot: 1000}

@@ -1,0 +1,5 @@
+# How checkpoints are run when scored (clinical-eval `hf` system options).
+temperature: 0.7      # sampled, so the three seeds measure decoding noise
+max_new_tokens: 8
+batch_size: 32
+dtype: bfloat16

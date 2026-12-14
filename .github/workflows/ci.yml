@@ -30,4 +30,28 @@ jobs:
       - name: Type check
         run: mypy
       - name: Test
-        run: pytest --cov=clinical_posttrain --cov-report=term-missing
+        run: pytest -m "not slow" --cov=clinical_posttrain --cov-report=term-missing
+
+  smoke-train:
+    # The whole loop (data, SFT, DPO, GRPO, checkpoint evals, report) on a tiny random
+    # model, CPU only, no downloads. Needs clinical-eval on GitHub.
+    runs-on: ubuntu-latest
+    env:
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dev,train,eval]"
+      - name: Full loop on a tiny model
+        run: pytest -m slow -v --basetemp=smoke-tmp
+      - name: Keep the smoke dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-report
+          path: smoke-tmp/test_full_loop0/runs/smoke/report/
+          if-no-files-found: ignore
