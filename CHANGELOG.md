@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-14)
+
+- v2b repeated with a second training seed: MedQA +0.024 (seed 1) vs +0.040 (seed 0);
+  mean +0.032, CI -0.002 to +0.053. MedMCQA dev +0.044 in both seeds. Results report both.
+- Experiment v3: reasoning GRPO with vLLM generation, final-answer and format rewards.
+  Small real gains, but the model learned to drop its reasoning.
+- Intermediate checkpoint weights are deleted after scoring (`--keep-checkpoints` keeps them).
+
 ## 0.3.0 (2026-12-14)
 
 - Experiment v2: MedQA training questions added; GRPO at 5e-6 on 4,000 prompts; two arms.

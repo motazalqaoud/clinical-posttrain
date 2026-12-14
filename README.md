@@ -21,28 +21,33 @@ The questions this project answers:
 Checkpoint scores come from [clinical-eval](https://github.com/motazalqaoud/clinical-eval),
 so every number carries an interval, a seed spread and a detectable difference.
 
-> Status: v0.3.0. Real results from three post-training recipes below; the best one
-> (v2b) raises held-out MedQA accuracy by 3.9 points. Next: reasoning RL (longer
-> answers) and a second training seed.
+> Status: v0.4.0. Real results from five post-training runs below, two training seeds
+> for the best recipe. Next: reasoning RL on a model large enough to gain from reasoning.
 
 ## Results
 
 **Best recipe (v2b): Qwen2.5-1.5B-Instruct, SFT on MedQA and MedMCQA training
-questions, then GRPO.** Final checkpoint, not a selected one; 3 seeds; 95% intervals.
-"Paired" compares the final checkpoint with the starting model on the same items.
+questions, then GRPO.** Final checkpoints (not selected ones) from two training seeds;
+3 eval seeds each; change is paired against the starting model on the same items.
 
-| Eval set | Start | After SFT | After GRPO (final) | Change (paired 95% CI) | Items better / worse |
-| --- | --- | --- | --- | --- | --- |
-| MedQA USMLE test, 833 items, held out | 0.483 | 0.485 | **0.522** [0.489, 0.556] | **+0.040** [+0.006, +0.061], sign test p = 0.002 | 122 / 78 |
-| MedMCQA dev, 936 items | 0.436 | 0.447 | **0.480** [0.449, 0.511] | **+0.044** [+0.023, +0.064], p = 0.001 | 145 / 94 |
-| PubMedQA, 829 items, held out | 0.665 | 0.668 | 0.665 [0.633, 0.696] | -0.001 [-0.009, +0.010], p = 0.83 | 44 / 47 |
+| Eval set | Start | Seed 0 final | Seed 1 final | Change, mean of 2 seeds (95% CI) |
+| --- | --- | --- | --- | --- |
+| MedMCQA dev, 936 items | 0.436 | 0.480 (+0.044) | 0.480 (+0.044) | **+0.044** [+0.025, +0.064] |
+| MedQA USMLE test, 833 items, held out | 0.483 | 0.522 (+0.040) | 0.507 (+0.024) | **+0.032** [-0.002, +0.053] |
+| PubMedQA, 829 items, held out | 0.665 | 0.665 (-0.001) | 0.651 (-0.015) | -0.008 [-0.017, +0.003] |
 
-- **The gain comes from GRPO and builds steadily.** MedQA across the GRPO stage:
-  0.485, 0.503, 0.509, 0.512, 0.514, 0.510, 0.513, 0.514, 0.515, 0.521, 0.522.
-- **It closes about a third of the gap to a model five times larger.** Qwen2.5-7B-Instruct
-  scores 0.604 on the same MedQA items ([clinical-eval](https://github.com/motazalqaoud/clinical-eval#results)).
-- **It does not transfer to PubMedQA**, a reading-comprehension task (yes, no, maybe
-  from an abstract) unlike the exam questions trained on.
+- **The in-distribution gain replicates exactly:** +0.044 on MedMCQA dev in both seeds,
+  beyond the paired detectable difference (0.037).
+- **Held-out MedQA improves in both seeds, by a smaller and less certain amount.** Seed 0:
+  +0.040 [+0.006, +0.061], 122 items better and 78 worse (sign test p = 0.002). Seed 1:
+  +0.024 [-0.011, +0.046], 114 better and 83 worse (p = 0.03). Averaged, +0.032 with an
+  interval that just reaches zero: a likely but not yet established gain. Qwen2.5-7B
+  scores 0.604 on the same items.
+- **No transfer to PubMedQA**, a reading-comprehension task unlike the exam questions
+  trained on.
+- **Seed matters at this scale.** Same data and recipe, different training seed: MedQA
+  ended 0.015 apart, about half the gain. One training run is not enough evidence for
+  a held-out improvement of this size.
 
 ## Experiments
 
@@ -52,7 +57,9 @@ Same eval sets, seeds and analysis in every run; one A100 80GB.
 | --- | --- | --- | --- | --- | --- |
 | v1 | SFT on 20k MedMCQA answers (lr 1e-5), GRPO on 2k prompts (lr 1e-6) | -0.014 (detectable 0.038) | -0.012 (0.024) | +0.004 (0.035) | 67 min incl. baselines |
 | v2a | GRPO only, 4k MedQA + MedMCQA prompts (lr 5e-6) | +0.002 (0.025) | -0.003 (0.012) | +0.015 (0.028) | 32 min |
-| **v2b** | **SFT on 13k MedQA + MedMCQA (2 epochs), then the v2a GRPO** | **+0.040 (0.038)** | -0.001 (0.023) | **+0.044 (0.038)** | 61 min |
+| v2b, seed 0 | SFT on 13k MedQA + MedMCQA (2 epochs), then the v2a GRPO | +0.040 (0.038) | -0.001 (0.023) | +0.044 (0.038) | 61 min |
+| v2b, seed 1 | same, training seed 1 | +0.024 (0.039) | -0.015 (0.023) | +0.044 (0.038) | 59 min |
+| v3 | GRPO from the base model with brief reasoning before 'Answer: X' (vLLM, up to 512 tokens) | +0.020 (0.019) | +0.008 (0.008) | +0.022 (0.019) | 46 min |
 
 Changes are final checkpoint minus start; in brackets, the paired detectable
 difference (alpha 0.05, power 0.8). What changed from v1 to v2b: MedQA training
@@ -60,6 +67,13 @@ questions added (v1 trained on MedMCQA only), and GRPO at five times the learnin
 on twice the prompts. GRPO alone (v2a) was not enough: its best checkpoint gained
 +0.034 on MedMCQA dev (step 150) but nothing on the held-out sets, and the gain faded
 by the end. SFT on the exam style first, then GRPO, is what moved held-out accuracy.
+v3 changes are measured under the reasoning prompt, against the starting model under
+that prompt (MedQA 0.439, PubMedQA 0.680, MedMCQA dev 0.415). Its small gains are real,
+but the policy learned to skip the reasoning: mean completion length fell from about 60
+tokens to under 10, so it ends up answering directly, and still below the letter-prompt
+scores. Rewarding only the final answer does not keep a 1.5B model reasoning; the
+reasoning prompt itself scores lower than the letter prompt at this size (0.439 vs 0.483),
+while 7B gains from it (0.621 vs 0.604).
 
 ## What the runs say about evaluating during training
 
