@@ -21,11 +21,57 @@ The questions this project answers:
 Checkpoint scores come from [clinical-eval](https://github.com/motazalqaoud/clinical-eval),
 so every number carries an interval, a seed spread and a detectable difference.
 
-> Status: v0.1.0. The whole loop is written and tested end to end on a tiny offline
-> model: data pipeline, SFT, DPO and GRPO stages, checkpoint scoring (once or while
-> training runs), noise and eval-mix analysis, paired regression alerts with a trace to
-> the training data, contamination before and after, data card and dashboard. Next:
-> the base model and corpus (licence checks first), then the first real run.
+> Status: v0.2.0. The whole loop runs on real data; results of the first experiment
+> below. Next: a stronger GRPO setting and SFT with explanations (v2).
+
+## Results (experiment v1)
+
+Qwen2.5-1.5B-Instruct, SFT on 20,000 decontaminated MedMCQA training questions (625
+steps), then GRPO on 2,000 more (250 steps, 8 samples per prompt, correctness and
+format rewards). 22 checkpoints, each scored on three eval sets x 3 seeds. One A100
+80GB; the whole experiment, baselines included, took 67 minutes.
+
+**Scores** (95% interval over items; change judged by the paired detectable difference
+between the start and that checkpoint on the same items):
+
+| Eval set | Start | After SFT | After GRPO | Change, start to end | Paired detectable |
+| --- | --- | --- | --- | --- | --- |
+| MedQA USMLE (833) | 0.483 [0.450, 0.515] | 0.465 [0.439, 0.492] | 0.469 [0.442, 0.495] | -0.014 | 0.038 |
+| PubMedQA (829) | 0.665 [0.634, 0.697] | 0.646 [0.618, 0.674] | 0.653 [0.625, 0.681] | -0.012 | 0.024 |
+| MedMCQA dev (936) | 0.436 [0.405, 0.467] | 0.436 [0.412, 0.460] | 0.440 [0.416, 0.465] | +0.004 | 0.035 |
+
+**What the run shows**
+
+1. **This recipe did not change accuracy.** No eval moved beyond its detectable
+   difference from start to end, including MedMCQA dev, the same distribution as the
+   training data. Letter-only SFT teaches the answer format the model already follows.
+2. **One real regression, traced.** In the first 62 SFT steps PubMedQA fell 0.025
+   (paired detectable 0.023): 122 items got worse and 69 better (sign test p = 0.0002),
+   while training loss fell from 1.10 to 0.36 on 1,984 MedMCQA examples. It recovered
+   by step 186. MedQA and MedMCQA dev dipped at the same steps but within noise.
+3. **GRPO at this setting barely moves the policy.** All three evals are flat over the
+   last third of the run (range 0.004 to 0.006, below each eval's detectable
+   difference), so the analysis flags them as saturated for this run.
+4. **Pairing is what makes step-to-step monitoring possible.** Between consecutive
+   checkpoints the paired detectable difference is 0.006 to 0.009, against 0.064 to
+   0.069 when the checkpoints are treated as independent systems: 8 to 11 times
+   smaller. An unpaired alert would have missed the regression above.
+5. **The evals are not interchangeable.** Rank correlation across checkpoints is 0.45
+   (MedQA and MedMCQA dev) to 0.69 (PubMedQA and MedMCQA dev); none is redundant.
+
+| Eval | Items | Seed sd | Detectable (unpaired) | Detectable (paired, step to step) | Signal / noise | Changes beyond noise |
+| --- | --- | --- | --- | --- | --- | --- |
+| MedQA | 833 | 0.014 | 0.069 | 0.009 | 3.4 | 0 of 21 |
+| PubMedQA | 829 | 0.003 | 0.066 | 0.006 | 5.3 | 2 of 21 |
+| MedMCQA dev | 936 | 0.007 | 0.064 | 0.007 | 5.2 | 0 of 21 |
+
+**Data and contamination.** MedMCQA train: 182,822 questions; the topic filter removed
+12,280, duplicates 16,332, and 156 shared a 13-word sequence with an eval set. Eval
+items overlapping the raw training data: MedQA 0 of 1,273, PubMedQA 0 of 1,000,
+MedMCQA dev 5 of 1,000 (0.5%); after decontamination, 0 for all three.
+
+Baselines for the same eval sets (Qwen2.5 0.5B and 7B, random guessing) are in
+[clinical-eval](https://github.com/motazalqaoud/clinical-eval#results).
 
 ## How it fits together
 

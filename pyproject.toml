@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clinical-posttrain"
-version = "0.1.0"
+version = "0.2.0"
 description = "Post-train a small open model on public medical QA and evaluate every checkpoint: which evals can be trusted during training."
 readme = "README.md"
 license = { text = "MIT" }
