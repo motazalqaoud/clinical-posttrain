@@ -48,9 +48,45 @@ def format_ok(completions: list[Any], letters: list[str], **_: Any) -> list[floa
     return out
 
 
+def extract_final(output: str, letters: str) -> str | None:
+    """Same rule as clinical_eval.suites.mcqa.extract_final: the letter on the last
+    'Answer: X' line."""
+    allowed = "".join(sorted(letters))
+    found = re.findall(
+        rf"answer\s*\**\s*[:：]\s*\**\s*\(?([{allowed}])\)?(?![A-Za-z])", output, re.I
+    )
+    return found[-1].upper() if found else None
+
+
+def correctness_final(
+    completions: list[Any], answer: list[str], letters: list[str], **_: Any
+) -> list[float]:
+    """1 when the letter on the last 'Answer: X' line matches the key, else 0."""
+    return [
+        float(extract_final(_text(c), lt) == a)
+        for c, a, lt in zip(completions, answer, letters, strict=True)
+    ]
+
+
+def format_final(completions: list[Any], letters: list[str], **_: Any) -> list[float]:
+    """0.2 when the reply ends with one 'Answer: X' line (reasoning, then the answer)."""
+    out = []
+    for c, lt in zip(completions, letters, strict=True):
+        text = _text(c).strip()
+        last = text.splitlines()[-1] if text else ""
+        ok = (
+            extract_final(last, lt) is not None
+            and len(re.findall(r"answer\s*[:：]", text, re.I)) == 1
+        )
+        out.append(0.2 if ok else 0.0)
+    return out
+
+
 REWARDS: dict[str, Callable[..., list[float]]] = {
     "correctness": correctness,
     "format": format_ok,
+    "correctness_final": correctness_final,
+    "format_final": format_final,
 }
 
 

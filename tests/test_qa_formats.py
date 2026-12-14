@@ -109,3 +109,28 @@ def test_rollout_log(tmp_path):
     assert fn(["A", "B"], answer=["A", "A"], letters=["AB", "AB"], id=["x", "y"]) == [1.0, 0.0]
     lines = (tmp_path / "r.jsonl").read_text().splitlines()
     assert len(lines) == 2 and '"step": 3' in lines[0] and '"id": "x"' in lines[0]
+
+
+def test_reasoning_prompt_and_rewards():
+    rec = formats.grpo_record(ROW, "reasoning")
+    assert "Answer: X" in rec["prompt"][0]["content"]
+    with pytest.raises(ValueError):
+        formats.build([ROW], "sft", "reasoning")
+    comps = [
+        "Scurvy is vitamin C.\nAnswer: C",
+        "A seems right.\nAnswer: A",
+        "C",
+        "Answer: B\nAnswer: C",
+    ]
+    kw = {"answer": ["C"] * 4, "letters": ["ABCD"] * 4}
+    assert rewards.correctness_final(comps, **kw) == [1.0, 0.0, 0.0, 1.0]
+    assert rewards.format_final(comps, letters=kw["letters"]) == [0.2, 0.2, 0.0, 0.0]
+
+
+@pytest.mark.skipif(importlib.util.find_spec("clinical_eval") is None, reason="clinical-eval")
+def test_reasoning_prompt_and_parser_match_clinical_eval():
+    from clinical_eval.suites import mcqa
+
+    assert formats.REASONING_PROMPT == mcqa.REASONING_PROMPT
+    for out in ["x\nAnswer: B", "**Answer:** (c)", "Answer: A then\nAnswer: D", "none"]:
+        assert rewards.extract_final(out, "ABCD") == mcqa.extract_final(out, list("ABCD"))

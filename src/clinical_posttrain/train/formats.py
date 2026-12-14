@@ -30,13 +30,22 @@ PROMPT = (
 )
 
 
-def format_prompt(question: str, options: dict[str, str]) -> str:
+# Identical to clinical_eval.suites.mcqa.REASONING_PROMPT (checked in the tests).
+REASONING_PROMPT = (
+    "Answer the multiple-choice question. Think it through briefly, in a few sentences, "
+    "then give your final answer on its own line as 'Answer: X', where X is the letter "
+    "of the single best option.\n\nQuestion: {question}\n\n{options}"
+)
+STYLES = {"letter": PROMPT, "reasoning": REASONING_PROMPT}
+
+
+def format_prompt(question: str, options: dict[str, str], style: str = "letter") -> str:
     opts = "\n".join(f"{k}. {v}" for k, v in sorted(options.items()))
-    return PROMPT.format(question=question, options=opts)
+    return STYLES[style].format(question=question, options=opts)
 
 
-def _user(row: Row) -> list[dict[str, str]]:
-    return [{"role": "user", "content": format_prompt(row["question"], row["options"])}]
+def _user(row: Row, style: str = "letter") -> list[dict[str, str]]:
+    return [{"role": "user", "content": format_prompt(row["question"], row["options"], style)}]
 
 
 def _keep(row: Row) -> dict[str, str]:
@@ -74,10 +83,10 @@ def dpo_record(row: Row, salt: str = "dpo") -> Row:
     }
 
 
-def grpo_record(row: Row) -> Row:
+def grpo_record(row: Row, style: str = "letter") -> Row:
     return {
         **_keep(row),
-        "prompt": _user(row),
+        "prompt": _user(row, style),
         "answer": row["answer"],
         "letters": "".join(sorted(row["options"])),
     }
@@ -86,9 +95,15 @@ def grpo_record(row: Row) -> Row:
 BUILDERS = {"sft": sft_record, "sft_text": sft_text_record, "dpo": dpo_record, "grpo": grpo_record}
 
 
-def build(rows: Iterable[Row], stage: str) -> list[Row]:
+def build(rows: Iterable[Row], stage: str, style: str = "letter") -> list[Row]:
     if stage not in BUILDERS:
         raise ValueError(f"unknown stage {stage!r}; expected one of {sorted(BUILDERS)}")
+    if style != "letter" and stage != "grpo":
+        raise ValueError(
+            "the reasoning prompt style is for GRPO (no reference reasoning to imitate)"
+        )
+    if stage == "grpo":
+        return [grpo_record(r, style) for r in rows]
     return [BUILDERS[stage](r) for r in rows]
 
 

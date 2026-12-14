@@ -211,7 +211,11 @@ def train(config_path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
         (stage_dir / stale).unlink(missing_ok=True)
 
     seed = int(cfg.get("seed", 0))
-    records = build(rows, "sft_text" if cfg.get("format") == "text" else stage)
+    records = build(
+        rows,
+        "sft_text" if cfg.get("format") == "text" else stage,
+        str(cfg.get("prompt_style", "letter")),
+    )
     if stage in ("sft", "dpo"):
         records = epoch_order(records, int(cfg.get("epochs", 1)), seed)
         write_jsonl(
