@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (2026-12-14)
+
+- Experiment v2: MedQA training questions added; GRPO at 5e-6 on 4,000 prompts; two arms.
+  v2b (SFT then GRPO) raises held-out MedQA from 0.483 to 0.522 (paired CI +0.006 to +0.061).
+- Decontamination can ignore n-grams shared by many eval items (stock exam phrasing).
+
 ## 0.2.0 (2026-12-14)
 
 - Experiment v1 results: SFT then GRPO of Qwen2.5-1.5B-Instruct on decontaminated
