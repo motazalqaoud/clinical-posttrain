@@ -40,6 +40,11 @@ EVALS = V1["EVALS"]
 SELECT_ON = "medmcqa-dev"
 GRPO_LR = 5e-6
 ARMS = {"v2a": ("grpo",), "v2b": ("sft", "grpo")}
+SEED = 0  # set by --seed; arm names like "v2b-s1" run the v2b recipe with that seed
+
+
+def recipe(arm: str) -> tuple[str, ...]:
+    return ARMS[arm.split("-")[0]]
 
 
 # --------------------------------------------------------------------------- data
@@ -193,7 +198,7 @@ def stage_config(ctx: Any, arm: str, stage: str) -> Path:
     common: dict[str, Any] = {
         "run": arm,
         "runs_dir": str(ctx.runs),
-        "seed": 0,
+        "seed": SEED,
         "dtype": dtype,
         "min_checkpoints": 2 if ctx.preflight else 10,
         "budget": {"local": True},
@@ -224,7 +229,7 @@ def stage_config(ctx: Any, arm: str, stage: str) -> Path:
             **common,
             "stage": "grpo",
             "epochs": 1,
-            "model": "stage:sft" if "sft" in ARMS[arm] else base,
+            "model": "stage:sft" if "sft" in recipe(arm) else base,
             "data": {"train": str(ctx.data / "train_grpo_v2.jsonl")},
             "rewards": ["correctness", "format"],
             "trainer": {
@@ -251,7 +256,7 @@ def run_arm(ctx: Any, arm: str) -> None:
     from clinical_posttrain.train.stages import train
 
     ctx.run = ctx.runs / arm
-    for stage in ARMS[arm]:
+    for stage in recipe(arm):
         meta = ctx.run / stage / "run_meta.json"
         if not (meta.exists() and json.loads(meta.read_text()).get("status") == "finished"):
             if (ctx.run / stage).exists():
@@ -274,7 +279,14 @@ def summarise(ctx: Any, v1_run: Path | None) -> str:
     from clinical_posttrain.evals.timeline import compare, load_timeline
 
     runs = {"v1": v1_run} if v1_run and (v1_run / "evals").exists() else {}
-    runs.update({arm: ctx.runs / arm for arm in ARMS if (ctx.runs / arm / "evals").exists()})
+    runs.update(
+        {
+            d.name: d
+            for d in sorted(ctx.runs.iterdir())
+            if (d / "evals").exists() and d.name.split("-")[0] in ARMS
+        }
+    )
+
     lines = [
         "# Results (experiment v2)",
         "",
@@ -339,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reuse-baselines", default=None)
     ap.add_argument("--v1-run", default=None, help="runs/v1 of experiment v1, for the table")
     ap.add_argument("--arms", default="v2a,v2b")
+    ap.add_argument("--seed", type=int, default=0, help="training seed (eval seeds stay 0, 1, 2)")
     ap.add_argument(
         "--refresh-sft",
         action="store_true",
@@ -347,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exclude-topics", default=None)
     ap.add_argument("--allow-no-filter", action="store_true")
     args = ap.parse_args(argv)
+    global SEED
+    SEED = args.seed
     if args.refresh_sft:  # data only: no GPU needed
         # run_path hands back a copy of v1's globals; patch the ones Ctx actually uses.
         V1["Ctx"].__init__.__globals__["gpu_profile"] = lambda smoke: {
