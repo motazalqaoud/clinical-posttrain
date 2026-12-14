@@ -43,6 +43,23 @@ ARMS = {"v2a": ("grpo",), "v2b": ("sft", "grpo")}
 SEED = 0  # set by --seed; arm names like "v2b-s1" run the v2b recipe with that seed
 
 
+KEEP_CHECKPOINTS = False  # --keep-checkpoints keeps every checkpoint's weights
+
+
+def prune_checkpoints(stage_dir: Path) -> None:
+    """Delete the weights of scored checkpoints (about 3 GB each for a 1.5B model); the
+    scores, trainer state and the stage's final model stay. Only checkpoints with all
+    eval results written are pruned."""
+    freed = 0
+    for ck in sorted(stage_dir.glob("checkpoint-*")):
+        for f in list(ck.glob("*.safetensors")) + list(ck.glob("*.bin")):
+            if f.name == "training_args.bin":
+                continue
+            freed += f.stat().st_size
+            f.unlink()
+    log(f"pruned checkpoint weights in {stage_dir.name}: {freed / 1e9:.1f} GB freed")
+
+
 def recipe(arm: str) -> tuple[str, ...]:
     return ARMS[arm.split("-")[0]]
 
@@ -269,6 +286,8 @@ def run_arm(ctx: Any, arm: str) -> None:
             ctx.run, [ctx.cfg / f"eval-{e}.yaml" for e in EVALS], V1["system_opts"](ctx), log=log
         )
         log(f"{arm}: {n} checkpoint results written")
+        if not KEEP_CHECKPOINTS:
+            prune_checkpoints(ctx.run / stage)
     build(ctx.run)
 
 
@@ -351,6 +370,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reuse-baselines", default=None)
     ap.add_argument("--v1-run", default=None, help="runs/v1 of experiment v1, for the table")
     ap.add_argument("--arms", default="v2a,v2b")
+    ap.add_argument(
+        "--keep-checkpoints",
+        action="store_true",
+        help="keep every checkpoint's weights (default: delete once scored)",
+    )
     ap.add_argument("--seed", type=int, default=0, help="training seed (eval seeds stay 0, 1, 2)")
     ap.add_argument(
         "--refresh-sft",
@@ -360,8 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exclude-topics", default=None)
     ap.add_argument("--allow-no-filter", action="store_true")
     args = ap.parse_args(argv)
-    global SEED
+    global SEED, KEEP_CHECKPOINTS
     SEED = args.seed
+    KEEP_CHECKPOINTS = args.keep_checkpoints
     if args.refresh_sft:  # data only: no GPU needed
         # run_path hands back a copy of v1's globals; patch the ones Ctx actually uses.
         V1["Ctx"].__init__.__globals__["gpu_profile"] = lambda smoke: {
