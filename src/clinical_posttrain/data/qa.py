@@ -8,7 +8,7 @@ The common format is the one clinical-eval scores::
 Converters take one raw row of a public dataset as it comes from ``datasets`` (or its
 JSONL export) and return a common row, or ``None`` when the row cannot be used (no
 answer key, unknown answer). Field names follow the public releases; check each
-dataset's licence before using it (the January licence check), the code does not.
+dataset's licence before using it; the code does not.
 
 ``to_text`` renders a row as plain text, which is what the data pipeline filters,
 deduplicates and decontaminates.

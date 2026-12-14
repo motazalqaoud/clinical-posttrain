@@ -1,5 +1,9 @@
 # clinical-posttrain
 
+[![ci](https://github.com/motazalqaoud/clinical-posttrain/actions/workflows/ci.yml/badge.svg)](https://github.com/motazalqaoud/clinical-posttrain/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+
 Post-train a small open model on public medical QA (SFT, then DPO or GRPO), evaluate
 every checkpoint, and find out which evals can be trusted during training.
 
@@ -62,6 +66,13 @@ clinical-posttrain eval runs/smoke --evals configs/smoke/eval.yaml configs/smoke
   --system configs/smoke/system.yaml
 open runs/smoke/report/dashboard.html     # and runs/smoke/report/report.md
 ```
+
+![Dashboard from the offline smoke run](docs/smoke-dashboard.png)
+
+*The dashboard from the smoke run: score and 95% interval at every checkpoint across
+SFT, DPO and GRPO. The red point is a drop larger than the paired detectable difference,
+caught at the switch to DPO. Tiny random model, synthetic data: the numbers carry no
+medical meaning.*
 
 ## The real run
 
@@ -135,6 +146,11 @@ clinical-posttrain report runs/v1                       # report.md, analysis.js
 Public data and open models only, about 1 to 3B parameters. No pretraining, no
 clinical deployment claims, no credentialed datasets. Scores on question answering are
 not clinical outcomes.
+
+## Citation
+
+If you use this software, please cite it; GitHub's "Cite this repository" button reads
+[`CITATION.cff`](CITATION.cff).
 
 ## License
 
