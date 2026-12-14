@@ -299,7 +299,7 @@ def step_data(ctx: Ctx) -> None:
 
 
 def system_opts(ctx: Ctx) -> dict[str, Any]:
-    opts: dict[str, Any] = {"temperature": 0.7, "max_new_tokens": 8, "batch_size": 32}
+    opts: dict[str, Any] = {"temperature": 0.7, "max_new_tokens": 16, "batch_size": 32}
     if ctx.gpu["cuda"]:
         opts["dtype"] = "bfloat16" if ctx.gpu["bf16"] else "float16"
     else:
