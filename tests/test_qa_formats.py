@@ -63,6 +63,19 @@ def test_convert_skips_unusable_rows_and_adds_text():
         list(qa.convert([ROW], "nope"))
 
 
+def test_reasoning_sft_and_reasoning_reward():
+    worked = {**ROW, "reasoning": "Scurvy comes from a lack of vitamin C.\nAnswer: C"}
+    rec = formats.build([worked], "sft", "reasoning")[0]
+    assert "Answer: X" in rec["prompt"][0]["content"]
+    assert rec["completion"][0]["content"].endswith("Answer: C")
+    with pytest.raises(ValueError):
+        formats.build([worked], "dpo", "reasoning")
+    long = " ".join(["word"] * 30)
+    comps = [f"{long}\nAnswer: C", "Answer: C", f"{long}\nAnswer: C\nAnswer: B", long]
+    assert rewards.reasoning_words(comps[0]) == 30
+    assert rewards.reasoning_final(comps, letters=["ABCD"] * 4) == [0.2, 0.0, 0.0, 0.0]
+
+
 @pytest.mark.skipif(importlib.util.find_spec("clinical_eval") is None, reason="clinical-eval")
 def test_prompt_matches_clinical_eval():
     from clinical_eval.suites import mcqa

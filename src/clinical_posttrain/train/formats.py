@@ -3,7 +3,8 @@
 The prompt is the same one clinical-eval uses to score multiple-choice items, so the
 model is trained and evaluated on one format and a score change is not a format change.
 
-- SFT: conversational prompt and completion (``{"prompt": [user], "completion":
+- SFT: conversational prompt and completion (the letter, or a worked answer that
+  ends in 'Answer: X' with the reasoning prompt) (``{"prompt": [user], "completion":
   [assistant]}``), so the loss covers the answer only. Corpus text, if mixed in, goes
   in as ``{"text": ...}`` in a separate file (``format: text``).
 - DPO: the correct letter is chosen, one wrong letter is rejected. The wrong letter is
@@ -52,11 +53,20 @@ def _keep(row: Row) -> dict[str, str]:
     return {"id": str(row["id"]), "category": str(row.get("category", "default"))}
 
 
-def sft_record(row: Row) -> Row:
+def sft_record(row: Row, style: str = "letter") -> Row:
+    """Letter style: the completion is the answer letter. Reasoning style: the row's
+    ``reasoning`` text (a worked answer ending in 'Answer: X'), for example a
+    rejection-sampled trace from a larger model."""
+    if style == "reasoning":
+        if not row.get("reasoning"):
+            raise ValueError(f"row {row.get('id')} has no 'reasoning' text for reasoning SFT")
+        content = str(row["reasoning"])
+    else:
+        content = row["answer"]
     return {
         **_keep(row),
-        "prompt": _user(row),
-        "completion": [{"role": "assistant", "content": row["answer"]}],
+        "prompt": _user(row, style),
+        "completion": [{"role": "assistant", "content": content}],
     }
 
 
@@ -98,12 +108,14 @@ BUILDERS = {"sft": sft_record, "sft_text": sft_text_record, "dpo": dpo_record, "
 def build(rows: Iterable[Row], stage: str, style: str = "letter") -> list[Row]:
     if stage not in BUILDERS:
         raise ValueError(f"unknown stage {stage!r}; expected one of {sorted(BUILDERS)}")
-    if style != "letter" and stage != "grpo":
-        raise ValueError(
-            "the reasoning prompt style is for GRPO (no reference reasoning to imitate)"
-        )
+    if style not in STYLES:
+        raise ValueError(f"unknown prompt style {style!r}; expected one of {sorted(STYLES)}")
+    if style != "letter" and stage not in ("grpo", "sft"):
+        raise ValueError("the reasoning prompt style is for SFT on worked answers and GRPO")
     if stage == "grpo":
         return [grpo_record(r, style) for r in rows]
+    if stage == "sft":
+        return [sft_record(r, style) for r in rows]
     return [BUILDERS[stage](r) for r in rows]
 
 

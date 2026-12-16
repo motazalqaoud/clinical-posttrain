@@ -82,11 +82,34 @@ def format_final(completions: list[Any], letters: list[str], **_: Any) -> list[f
     return out
 
 
+REASONING_WORDS = (25, 250)
+
+
+def reasoning_words(text: str) -> int:
+    """Words before the last 'Answer:' (the reasoning part of a reply)."""
+    parts = re.split(r"answer\s*\**\s*[:：]", text, flags=re.I)
+    return len(" ".join(parts[:-1]).split()) if len(parts) > 1 else 0
+
+
+def reasoning_final(completions: list[Any], letters: list[str], **_: Any) -> list[float]:
+    """0.2 when the reply has the 'Answer: X' format of format_final AND some reasoning
+    before it (25 to 250 words). Rewarding the format alone let the policy drop the
+    reasoning and answer straight away (experiment v3)."""
+    lo, hi = REASONING_WORDS
+    fmt = format_final(completions, letters)
+    out = []
+    for c, f in zip(completions, fmt, strict=True):
+        n = reasoning_words(_text(c))
+        out.append(0.2 if f > 0 and lo <= n <= hi else 0.0)
+    return out
+
+
 REWARDS: dict[str, Callable[..., list[float]]] = {
     "correctness": correctness,
     "format": format_ok,
     "correctness_final": correctness_final,
     "format_final": format_final,
+    "reasoning_final": reasoning_final,
 }
 
 
