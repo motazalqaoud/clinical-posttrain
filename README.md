@@ -64,6 +64,8 @@ Same eval sets, seeds and analysis in every run; one A100 80GB (v4: two).
 | v3b | 7B-written reasoning (rejection sampled), SFT, then GRPO rewarding 25 to 250 words of reasoning, KL 0.04 | +0.012 (0.038) | +0.016 (0.030) | +0.023 (0.034) | 2 h |
 | v4 | v2b recipe on Qwen2.5-7B-Instruct, LoRA rank 64, data-parallel on 2 GPUs | +0.033 (0.045) | **+0.033 (0.032)** | +0.042 (0.046) | 2.5 h |
 
+![Final change vs start for every run, with each comparison's detectable difference](docs/figures/experiments.png)
+
 Changes are final checkpoint minus start; in brackets, the paired detectable
 difference (alpha 0.05, power 0.8). What changed from v1 to v2b: MedQA training
 questions added (v1 trained on MedMCQA only), and GRPO at five times the learning rate
@@ -84,6 +86,8 @@ a KL penalty, kept the reasoning (16 words before the answer at the start, 56 af
 SFT, 62 at the end), but no score moved beyond noise and all stayed below the letter
 prompt. At this size the reasoning survives without paying for itself.
 
+![v3b: words of reasoning and MedQA accuracy at every checkpoint](docs/figures/v3b-reasoning.png)
+
 v4 runs the v2b recipe on Qwen2.5-7B-Instruct (start: MedQA 0.604, PubMedQA 0.734,
 MedMCQA dev 0.562) with LoRA instead of full fine-tuning, so its checkpoints fit the disk.
 SFT did the work: MedQA 0.633, PubMedQA 0.762, MedMCQA dev 0.606 at the end of SFT. GRPO
@@ -92,6 +96,8 @@ checkpoints (PubMedQA 0.767 to 0.700 to 0.761 at steps 1063, 1113, 1163) and end
 where SFT left them. Unlike at 1.5B, PubMedQA improved at 7B, the only change beyond its
 detectable difference at the final checkpoint; the best checkpoint on dev (step 963) also
 passed on MedMCQA dev (+0.051, detectable 0.043).
+
+![v4: every 7B checkpoint on all three eval sets](docs/figures/v4-checkpoints.png)
 
 ## What the runs say about evaluating during training
 
@@ -141,19 +147,49 @@ run on the first 100 files found almost no overlap only because those files hold
 1970s to 1990s papers; the baseline is ordered by PMID, so a sample must be spread out.
 The text itself is not redistributed.
 
+![PubMed corpus: abstracts removed at each stage](docs/figures/corpus.png)
+
 ## How it fits together
 
+```mermaid
+flowchart TD
+    subgraph data["Data (src/clinical_posttrain/data)"]
+        qa["Public QA sets<br/>MedMCQA, MedQA, PubMedQA"] --> conv["Converters<br/>one common format"]
+        pm["PubMed baseline XML"] --> corpus["Corpus pipeline<br/>language, notices, topics, length,<br/>exact + MinHash dedup"]
+        conv --> clean["QA pipeline<br/>topic filter, dedup"]
+        clean --> decon["13-gram decontamination<br/>against every eval set"]
+        corpus --> decon
+        decon --> man["Versioned splits and shards<br/>manifest.json, data card, hashes"]
+    end
+    subgraph train["Training (src/clinical_posttrain/train)"]
+        man --> sft["SFT"] --> rl["GRPO or DPO<br/>rewards: correctness, format, reasoning"]
+        sft -.->|data_order.jsonl| log["What each step trained on"]
+        rl -.->|rollouts.jsonl| log
+        sft --> ck["10+ checkpoints per stage<br/>1 or more GPUs"]
+        rl --> ck
+    end
+    subgraph evals["Evaluation (src/clinical_posttrain/evals + clinical-eval)"]
+        ck --> score["clinical-eval scores every checkpoint<br/>3 seeds, held-out sets"]
+        score --> tl["Timeline, paired comparisons,<br/>detectable differences"]
+        tl --> alerts["Alerts: drops beyond noise"]
+        tl --> mix["Eval mix: agreement, redundancy,<br/>saturation, smallest subset"]
+        alerts --> trace["Regression trace<br/>noise vs data vs step"]
+        log --> trace
+    end
+    alerts --> rep["report.md, analysis.json,<br/>dashboard.html"]
+    mix --> rep
+    trace --> rep
 ```
-public QA sets ──qa──> common format ──data──> filtered, deduplicated, decontaminated,
-                                               split, hashed  (manifest.json, data card)
-                                                   │
-                         ┌──────── train sft ──────┤
-                         │   train dpo / grpo      │   every stage saves >= 10 checkpoints
-                         ▼                         │   and logs what it trained on
-runs/<run>/<stage>/checkpoint-<step> ──eval──> runs/<run>/evals/<step>/<eval>/results.json
-                                                   │
-                                     report: noise, eval mix, alerts, traces, dashboard
-```
+
+| Folder | Contents |
+| --- | --- |
+| `src/clinical_posttrain/data` | QA converters, QA pipeline, PubMed download and parser, streaming corpus pipeline, MinHash near-dedup, contamination checks, data cards |
+| `src/clinical_posttrain/train` | TRL stage runner (SFT, DPO, GRPO; multi-GPU safe), prompt formats shared with clinical-eval, rewards, GPU budget check |
+| `src/clinical_posttrain/evals` | Checkpoint discovery and scoring, timelines and paired alerts, noise, eval mix, regression trace |
+| `src/clinical_posttrain/report` | Analysis, Markdown report, self-refreshing HTML dashboard |
+| `experiments/v1` to `v4` | One driver per experiment; each reruns end to end and skips finished steps |
+| `docs/` | The write-up ([report.md](docs/report.md)) and the figures in this README |
+| `configs/`, `scripts/slurm/` | Stage, data and eval configs; cluster submission scripts |
 
 ## Install
 

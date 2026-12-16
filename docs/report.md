@@ -72,13 +72,17 @@ two checkpoints can be traced to the data seen in between.
 | v1 | SFT on 20k MedMCQA answers, GRPO lr 1e-6 | -0.014 (0.038) | -0.012 (0.024) | +0.004 (0.035) |
 | v2a | GRPO only, lr 5e-6, 4k prompts | +0.002 | -0.003 | +0.015 |
 | v2b seed 0 | SFT on 13k MedQA + MedMCQA, then v2a's GRPO | **+0.040** (0.038) | -0.001 (0.023) | **+0.044** (0.038) |
-| v2b seed 1 | same, training seed 1 | +0.024 (0.039) | **-0.015** (0.023) | **+0.044** (0.038) |
+| v2b seed 1 | same, training seed 1 | +0.024 (0.039) | -0.015 (0.023) | **+0.044** (0.038) |
 | v3 | GRPO with reasoning before the answer | **+0.020** (0.019) | **+0.008** (0.008) | **+0.022** (0.019) |
 | v3b | 7B reasoning traces, SFT, GRPO with a reasoning reward and KL | +0.012 (0.038) | +0.016 (0.030) | +0.023 (0.034) |
 | v4 | v2b recipe on 7B, LoRA, two GPUs | +0.033 (0.045) | **+0.033** (0.032) | +0.042 (0.046) |
 
 Final checkpoint against the starting model; detectable difference in brackets; bold
-when beyond it. v3 and v3b are scored under the reasoning prompt and compared with the
+when beyond it.
+
+![Every run, final change and detectable difference](figures/experiments.png)
+
+v3 and v3b are scored under the reasoning prompt and compared with the
 starting model under that prompt.
 
 ## Findings in detail
@@ -150,6 +154,8 @@ without making it useful, so the behaviour and the outcome need separate metrics
 the detectable difference grows as the model drifts from its starting point, so a
 run that changes the model more needs a larger effect to show anything.
 
+![v3b reasoning and accuracy](figures/v3b-reasoning.png)
+
 ## Scale: the same recipe at 7B
 
 v4 ran the v2b recipe (same data, prompts and schedule) on Qwen2.5-7B-Instruct,
@@ -169,6 +175,8 @@ steps 1063, 1113 and 1163) and the final checkpoint ended close to where SFT lef
 MedQA (+0.033, 0.045) and MedMCQA dev (+0.042, 0.046) did not. The checkpoint picked on
 dev (step 963) cleared it on MedMCQA dev (+0.051, 0.043) and PubMedQA (+0.038, 0.029),
 not on MedQA (+0.010).
+
+![v4 checkpoints](figures/v4-checkpoints.png)
 
 The measurement lesson is the same as at 1.5B, sharper: the detectable difference
 against the start grows with how far the model has moved (0.029 to 0.046 here), so a
@@ -200,6 +208,8 @@ ground truth for the contamination filter. 92 of those source abstracts were in 
 sample. 13 left at the topic filter and 5 at the language filter; all 74 that reached
 the contamination check were removed by it (recall 74 of 74). The other 64 removed
 abstracts shared at least one 13-gram with an eval item without being its source.
+
+![Corpus stages](figures/corpus.png)
 
 One finding about the pipeline itself: PubMed's language field describes the article,
 not the abstract. Five PubMedQA source abstracts, written in English for articles in
