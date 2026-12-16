@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import platform
 from pathlib import Path
 from typing import Any
@@ -72,7 +73,10 @@ def resolve_model(cfg: dict[str, Any], base: Path) -> str:
 def _effective_batch(trainer: dict[str, Any]) -> int:
     import torch
 
-    world = max(1, torch.cuda.device_count()) if torch.cuda.is_available() else 1
+    if "WORLD_SIZE" in os.environ:  # accelerate launch / torchrun: one process per GPU
+        world = int(os.environ["WORLD_SIZE"])
+    else:  # one process sees every GPU (the Trainer then splits each batch across them)
+        world = max(1, torch.cuda.device_count()) if torch.cuda.is_available() else 1
     return (
         int(trainer.get("per_device_train_batch_size", 8))
         * int(trainer.get("gradient_accumulation_steps", 1))
@@ -89,6 +93,15 @@ def plan_steps(cfg: dict[str, Any], n_examples: int, effective_batch: int) -> tu
     total = max(1, math.ceil(units / effective_batch))
     save = max(1, total // int(cfg.get("min_checkpoints", 10)))
     return total, save
+
+
+def _rank() -> int:
+    """Process rank under ``accelerate launch`` / torchrun (0 when single-process)."""
+    return int(os.environ.get("RANK", "0"))
+
+
+def _is_main() -> bool:
+    return _rank() == 0
 
 
 def _stage_offset(root: Path, stage: str) -> int:
@@ -152,6 +165,8 @@ def _callbacks(stage_dir: Path, rollout_log: Any, meta_path: Path) -> list[Any]:
                 rollout_log.step = state.global_step + 1
 
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
+            if not state.is_world_process_zero:
+                return
             with (stage_dir / "train_log.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"step": state.global_step, **(logs or {})}) + "\n")
 
@@ -188,6 +203,7 @@ def train(config_path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
     effective = (
         int(trainer_kw.get("per_device_train_batch_size", 8))
         * int(trainer_kw.get("gradient_accumulation_steps", 1))
+        * int(os.environ.get("WORLD_SIZE", "1"))
         if dry_run
         else _effective_batch(trainer_kw)
     )
@@ -203,12 +219,15 @@ def train(config_path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
     if dry_run:
         return plan
 
+    # Under multi-GPU launch every rank runs this; only rank 0 writes the shared files.
+    main = _is_main()
     stage_dir.mkdir(parents=True, exist_ok=True)
     init_model = resolve_model(cfg, base)
     offset = _stage_offset(root, stage)
-    _register_stage(root, stage, offset, init_model)
-    for stale in ("train_log.jsonl", "rollouts.jsonl"):
-        (stage_dir / stale).unlink(missing_ok=True)
+    if main:
+        _register_stage(root, stage, offset, init_model)
+        for stale in ("train_log.jsonl", "rollouts.jsonl"):
+            (stage_dir / stale).unlink(missing_ok=True)
 
     seed = int(cfg.get("seed", 0))
     records = build(
@@ -218,10 +237,14 @@ def train(config_path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
     )
     if stage in ("sft", "dpo"):
         records = epoch_order(records, int(cfg.get("epochs", 1)), seed)
-        write_jsonl(
-            stage_dir / "data_order.jsonl",
-            ({"pos": i, "id": r["id"], "category": r["category"]} for i, r in enumerate(records)),
-        )
+        if main:
+            write_jsonl(
+                stage_dir / "data_order.jsonl",
+                (
+                    {"pos": i, "id": r["id"], "category": r["category"]}
+                    for i, r in enumerate(records)
+                ),
+            )
 
     meta_path = stage_dir / "run_meta.json"
     meta: dict[str, Any] = {
@@ -239,13 +262,16 @@ def train(config_path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
         "plan": plan,
         "python": platform.python_version(),
         "status": "running",
+        "world_size": int(os.environ.get("WORLD_SIZE", "1")),
     }
-    meta_path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
+    if main:
+        meta_path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
 
     result = _run_trl(cfg, stage, stage_dir, init_model, records, trainer_kw, save_steps, seed)
 
     meta.update(result, status="finished")
-    meta_path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
+    if main:
+        meta_path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     return meta
 
 
@@ -326,7 +352,9 @@ def _run_trl(
     else:
         from clinical_posttrain.train.rewards import REWARDS, RolloutLog
 
-        rollout_log = RolloutLog(stage_dir / "rollouts.jsonl")
+        # One rollout file per rank: each rank scores its own share of the completions.
+        name = "rollouts.jsonl" if _rank() == 0 else f"rollouts-rank{_rank()}.jsonl"
+        rollout_log = RolloutLog(stage_dir / name)
         names = cfg.get("rewards", ["correctness", "format"])
         funcs: list[Any] = [rollout_log.wrap(n, REWARDS[n]) for n in names]
         args = trl.GRPOConfig(**common)
@@ -344,11 +372,13 @@ def _run_trl(
     out = trainer.train()
 
     final = stage_dir / "final"
-    trained = trainer.model
-    if peft_config is not None:
-        trained = trained.merge_and_unload()
-    trained.save_pretrained(final)
-    tokenizer.save_pretrained(final)
+    if _is_main():
+        trained = trainer.accelerator.unwrap_model(trainer.model)
+        if peft_config is not None:
+            trained = trained.merge_and_unload()
+        trained.save_pretrained(final)
+        tokenizer.save_pretrained(final)
+    trainer.accelerator.wait_for_everyone()
     return {
         "final_step": int(trainer.state.global_step),
         "final_model": str(final),
