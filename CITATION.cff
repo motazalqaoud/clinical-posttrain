@@ -6,7 +6,7 @@ type: software
 authors:
   - family-names: Alqaoud
     given-names: Motaz
-version: 0.4.0
+version: 0.5.0
 date-released: 2026-12-14
 license: MIT
 repository-code: "https://github.com/motazalqaoud/clinical-posttrain"

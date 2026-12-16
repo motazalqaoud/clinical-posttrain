@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-16)
+
+- Experiment v3b: rejection-sampled 7B reasoning traces, SFT, then GRPO with a reward
+  that requires reasoning and a KL penalty. Reasoning kept; accuracy within noise.
+- Experiment v4: the v2b recipe on Qwen2.5-7B-Instruct with LoRA, data-parallel on two
+  GPUs. Training stages are safe to run under `accelerate launch`.
+- Streaming PubMed corpus pipeline: baseline download (spread sampling), language,
+  notice, topic and length filters, exact and MinHash near deduplication, 13-gram
+  decontamination, versioned shards and data card, with a PMID ground-truth check.
+- docs/report.md: the write-up of every run.
+
 ## 0.4.0 (2026-12-14)
 
 - v2b repeated with a second training seed: MedQA +0.024 (seed 1) vs +0.040 (seed 0);

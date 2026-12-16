@@ -21,8 +21,9 @@ The questions this project answers:
 Checkpoint scores come from [clinical-eval](https://github.com/motazalqaoud/clinical-eval),
 so every number carries an interval, a seed spread and a detectable difference.
 
-> Status: v0.4.0. Real results from five post-training runs below, two training seeds
-> for the best recipe. Next: reasoning RL on a model large enough to gain from reasoning.
+> Status: v0.5.0. Real results from seven post-training runs (1.5B and 7B), two
+> training seeds for the best recipe, and a PubMed corpus pipeline checked against
+> ground truth. The full write-up is [docs/report.md](docs/report.md).
 
 ## Results
 
@@ -51,7 +52,7 @@ questions, then GRPO.** Final checkpoints (not selected ones) from two training 
 
 ## Experiments
 
-Same eval sets, seeds and analysis in every run; one A100 80GB.
+Same eval sets, seeds and analysis in every run; one A100 80GB (v4: two).
 
 | Run | Recipe | MedQA change | PubMedQA change | MedMCQA dev change | Time |
 | --- | --- | --- | --- | --- | --- |
@@ -60,6 +61,8 @@ Same eval sets, seeds and analysis in every run; one A100 80GB.
 | v2b, seed 0 | SFT on 13k MedQA + MedMCQA (2 epochs), then the v2a GRPO | +0.040 (0.038) | -0.001 (0.023) | +0.044 (0.038) | 61 min |
 | v2b, seed 1 | same, training seed 1 | +0.024 (0.039) | -0.015 (0.023) | +0.044 (0.038) | 59 min |
 | v3 | GRPO from the base model with brief reasoning before 'Answer: X' (vLLM, up to 512 tokens) | +0.020 (0.019) | +0.008 (0.008) | +0.022 (0.019) | 46 min |
+| v3b | 7B-written reasoning (rejection sampled), SFT, then GRPO rewarding 25 to 250 words of reasoning, KL 0.04 | +0.012 (0.038) | +0.016 (0.030) | +0.023 (0.034) | 2 h |
+| v4 | v2b recipe on Qwen2.5-7B-Instruct, LoRA rank 64, data-parallel on 2 GPUs | +0.033 (0.045) | **+0.033 (0.032)** | +0.042 (0.046) | 2.5 h |
 
 Changes are final checkpoint minus start; in brackets, the paired detectable
 difference (alpha 0.05, power 0.8). What changed from v1 to v2b: MedQA training
@@ -74,6 +77,21 @@ tokens to under 10, so it ends up answering directly, and still below the letter
 scores. Rewarding only the final answer does not keep a 1.5B model reasoning; the
 reasoning prompt itself scores lower than the letter prompt at this size (0.439 vs 0.483),
 while 7B gains from it (0.621 vs 0.604).
+
+v3b fixed the collapse but not the accuracy. Training the 1.5B model on 7,688
+rejection-sampled 7B reasoning traces, then rewarding 25 to 250 words of reasoning with
+a KL penalty, kept the reasoning (16 words before the answer at the start, 56 after
+SFT, 62 at the end), but no score moved beyond noise and all stayed below the letter
+prompt. At this size the reasoning survives without paying for itself.
+
+v4 runs the v2b recipe on Qwen2.5-7B-Instruct (start: MedQA 0.604, PubMedQA 0.734,
+MedMCQA dev 0.562) with LoRA instead of full fine-tuning, so its checkpoints fit the disk.
+SFT did the work: MedQA 0.633, PubMedQA 0.762, MedMCQA dev 0.606 at the end of SFT. GRPO
+then added noise rather than accuracy: scores swung by up to 0.067 between consecutive
+checkpoints (PubMedQA 0.767 to 0.700 to 0.761 at steps 1063, 1113, 1163) and ended about
+where SFT left them. Unlike at 1.5B, PubMedQA improved at 7B, the only change beyond its
+detectable difference at the final checkpoint; the best checkpoint on dev (step 963) also
+passed on MedMCQA dev (+0.051, detectable 0.043).
 
 ## What the runs say about evaluating during training
 
@@ -96,11 +114,32 @@ while 7B gains from it (0.621 vs 0.604).
    questions; most shared only boilerplate ("which of the following is the most
    appropriate next step in management"). Ignoring sequences found in more than two eval
    items dropped 1,493, and the item-level check still found no contaminated eval item.
+6. **A reward can keep a behaviour without making it useful (v3, v3b).** Accuracy alone
+   missed the v3 collapse (replies fell from about 60 tokens to under 10 while scores
+   rose); in v3b the reasoning was kept and accuracy did not move. Behaviour and outcome
+   need their own metrics.
+7. **The detectable difference grows as the model drifts.** Step to step it is about
+   0.01; against the starting model after a full run it is 0.008 to 0.046. A run that
+   changes the model more needs a larger effect to show anything, which is part of why
+   7B gains of +0.033 to +0.042 are not all beyond noise.
 
 **Data.** MedMCQA train: 182,822 questions; the topic filter removed 12,280,
 duplicates 16,332, eval overlap 156. MedQA train: 10,178; topic filter 3,692, eval
 overlap 1,493. Eval items overlapping raw training data before cleaning: MedQA test 11
 of 1,273 (against MedQA train), MedMCQA dev 5 of 1,000; after cleaning, none.
+
+**PubMed corpus.** A streaming pipeline (`clinical-posttrain pubmed-fetch` and
+`corpus`) parses PubMed baseline XML and removes non-English records, retraction and
+erratum notices, excluded topics, length outliers, exact duplicates, near duplicates
+(MinHash LSH, estimated Jaccard 0.8 or more) and anything sharing a 13-gram with an eval
+item, then writes versioned, hashed shards and a data card. On 100 baseline files spread
+over all of PubMed: 2,127,464 abstracts in, 1,726,906 kept, 76 minutes on four CPU cores.
+73 PubMedQA items overlapped the raw corpus and none the cleaned one. Because PubMedQA
+items carry the PMID of their source abstract, the filter was checked against ground
+truth: all 74 source abstracts that reached the contamination check were removed. A first
+run on the first 100 files found almost no overlap only because those files hold
+1970s to 1990s papers; the baseline is ordered by PMID, so a sample must be spread out.
+The text itself is not redistributed.
 
 ## How it fits together
 
@@ -219,6 +258,13 @@ python experiments/v1/run.py --work work-v1               # the real run
 python experiments/v1/run.py --work /tmp/v1 --smoke --allow-no-filter   # offline, CPU
 python experiments/v2/run.py --work work-v2 --reuse-baselines work-v1/baselines \
   --v1-run work-v1/runs/v1                                # v2a and v2b
+python experiments/v2/run.py --work work-v2 --seed 1 ...  # second training seed (v2b-s1)
+python experiments/v3/run.py --work work-v3 --data-from work-v2/data   # reasoning GRPO (vLLM)
+python experiments/v3b/run.py --work work-v3b --data-from work-v3/data \
+  --sft-from work-v2/data/train_sft_v2.jsonl --baselines-from work-v3/baselines
+python experiments/v4/run.py --work work-v4 --data-from work-v2/data --gpus 2   # 7B
+clinical-posttrain pubmed-fetch --files 100 --spread --out pubmed/baseline
+clinical-posttrain corpus pubmed/baseline --eval work-v2/data/evals/*.jsonl --out pubmed/corpus
 ```
 
 On a Slurm cluster, from the folder holding both repositories:
