@@ -1,6 +1,6 @@
 """Command line for the whole loop.
 
-Data:      fetch, qa, data, contamination, data-card
+Data:      fetch, qa, data, contamination, data-card, pubmed-fetch, corpus
 Training:  plan, train
 Evals:     eval, alerts, trace, report
 Offline:   smoke-setup (tiny model and synthetic data for a CPU run)
@@ -11,7 +11,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -69,6 +71,42 @@ def cmd_qa(args: argparse.Namespace) -> int:
     rows = with_text(rows) if args.with_text else rows
     n = write_jsonl(Path(args.out), rows)
     print(f"wrote {n} {args.format} rows to {args.out}")
+    return 0
+
+
+def cmd_pubmed_fetch(args: argparse.Namespace) -> int:
+    from clinical_posttrain.data.pubmed import fetch
+
+    paths = fetch(Path(args.out), args.files, first=args.first, prefix=args.prefix)
+    print(f"{len(paths)} baseline files in {args.out} (MD5 checked)")
+    return 0
+
+
+def cmd_corpus(args: argparse.Namespace) -> int:
+    from clinical_posttrain.data import corpus, pubmed
+
+    files = sorted(Path(args.baseline).glob("*.xml.gz"))[: args.files or None]
+    if not files:
+        raise SystemExit(f"no baseline files in {args.baseline}")
+    topics_path = Path(args.exclude_topics) if args.exclude_topics else DEFAULT_TOPICS
+    topics = yaml.safe_load(topics_path.read_text()) if topics_path.exists() else []
+    if not topics and not args.allow_no_filter:
+        raise SystemExit(f"no topic list at {topics_path}; pass --allow-no-filter to run without")
+    cfg = corpus.CorpusConfig(exclude_topics=list(topics or []))
+    if args.config:
+        cfg = corpus.CorpusConfig(
+            **{**(yaml.safe_load(Path(args.config).read_text()) or {}), "exclude_topics": topics}
+        )
+    evals = {Path(e).stem: _eval_items(e) for e in args.eval}
+    inputs = [{"name": f.name, "md5": pubmed.md5_file(f)} for f in files]
+
+    def records() -> Iterator[dict[str, Any]]:
+        for f in files:
+            yield from pubmed.parse(f)
+
+    m = corpus.build(records(), evals, Path(args.out), cfg, inputs=inputs, progress=print)
+    (Path(args.out) / "DATA_CARD.md").write_text(corpus.render_card(m), encoding="utf-8")
+    print(json.dumps({k: m[k] for k in ("version", "counts", "contamination")}, indent=2))
     return 0
 
 
@@ -243,6 +281,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--out", default="data/processed")
     p.set_defaults(func=cmd_data)
+
+    p = sub.add_parser("pubmed-fetch", help="download PubMed baseline XML files (MD5 checked)")
+    p.add_argument("--files", type=int, required=True, help="how many baseline files")
+    p.add_argument("--first", type=int, default=1)
+    p.add_argument("--prefix", default=None, help="e.g. pubmed26 (default: newest)")
+    p.add_argument("--out", default="data/raw/pubmed")
+    p.set_defaults(func=cmd_pubmed_fetch)
+
+    p = sub.add_parser("corpus", help="stream PubMed abstracts through the corpus pipeline")
+    p.add_argument("baseline", help="folder of baseline .xml.gz files")
+    p.add_argument("--files", type=int, default=0, help="use only the first N files")
+    p.add_argument("--eval", nargs="+", required=True, help="eval set JSONL files")
+    p.add_argument("--config", default=None, help="YAML of CorpusConfig fields")
+    p.add_argument("--exclude-topics", default=None)
+    p.add_argument("--allow-no-filter", action="store_true")
+    p.add_argument("--out", default="data/processed/pubmed")
+    p.set_defaults(func=cmd_corpus)
 
     p = sub.add_parser("contamination", help="n-gram overlap of eval sets with a corpus")
     p.add_argument("corpus", help="raw corpus JSONL (with 'text')")
