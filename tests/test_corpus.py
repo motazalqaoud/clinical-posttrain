@@ -129,3 +129,36 @@ def test_corpus_cli(tmp_path):
     m = json.loads((out / "manifest.json").read_text())
     assert m["counts"]["kept"] == 1 and m["inputs"][0]["name"] == "pubmed26n0001.xml.gz"
     assert (out / "DATA_CARD.md").exists()
+
+
+def test_spread_names_and_linked_outcomes(tmp_path):
+    index = "".join(
+        f'<a href="pubmed26n{i:04d}.xml.gz">x</a><a href="pubmed26n{i:04d}.xml.gz.md5">'
+        for i in range(1, 11)
+    )
+    assert pubmed.spread_names(index, "pubmed26", 3) == [
+        "pubmed26n0001.xml.gz",
+        "pubmed26n0004.xml.gz",
+        "pubmed26n0007.xml.gz",
+    ]
+    assert len(pubmed.spread_names(index, "pubmed26", 50)) == 10
+    words = " ".join(f"w{i}" for i in range(80))
+    path = _baseline(
+        tmp_path,
+        [
+            _article(11, words),  # the source of eval item 11: should be caught
+            _article(12, " ".join(f"v{i}" for i in range(80))),  # source of item 12, reworded
+            _article(13, ABSTRACT),
+        ],
+    )
+    evals = {
+        "pubmedqa": {
+            "pubmedqa:11": " ".join(f"w{i}" for i in range(10, 70)),
+            "pubmedqa:12": "a question about something unrelated entirely",
+        }
+    }
+    links = {"pmid-11": "pubmedqa", "pmid-12": "pubmedqa"}
+    m = corpus.build(pubmed.parse(path), evals, tmp_path / "o", corpus.CorpusConfig(), links=links)
+    assert m["linked"]["pubmedqa"] == {"contaminated": 1, "kept": 1}
+    card = corpus.render_card(m)
+    assert "removed 1 of 2 (50%)" in card

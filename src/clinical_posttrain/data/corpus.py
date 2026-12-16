@@ -152,11 +152,17 @@ def build(
     cfg: CorpusConfig | None = None,
     *,
     inputs: list[dict[str, Any]] | None = None,
+    links: dict[str, str] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run every stage over ``records`` (PubMed records from ``pubmed.parse``) and
     write shards plus ``manifest.json`` to ``out_dir``. ``eval_sets`` maps an eval set
-    name to ``{item id: item text}``."""
+    name to ``{item id: item text}``.
+
+    ``links`` maps a corpus record id to the eval set built from that very document
+    (PubMedQA items come from PubMed abstracts and carry their PMID). For those records
+    the manifest reports where each one left the pipeline, which measures the n-gram
+    check against ground truth: a linked record that is kept is a leak it missed."""
     cfg = cfg or CorpusConfig()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -182,6 +188,13 @@ def build(
     shards = _Shards(out, cfg.shard_size)
     years: Counter[int] = Counter()
     dropped_ids = (out / "contaminated_ids.txt").open("w", encoding="utf-8")
+    links = links or {}
+    linked: dict[str, Counter[str]] = {}
+
+    def outcome(rec: dict[str, Any], stage: str) -> None:
+        name = links.get(str(rec["id"]))
+        if name is not None:
+            linked.setdefault(name, Counter())[stage] += 1
 
     for rec in records:
         counts["input"] += 1
@@ -192,38 +205,47 @@ def build(
         langs = set(rec.get("languages") or [])
         if cfg.languages and not langs & set(cfg.languages):
             counts["not_english"] += 1
+            outcome(rec, "not_english")
             continue
         if excluded_types & set(rec.get("pub_types") or []):
             counts["retracted_or_erratum"] += 1
+            outcome(rec, "retracted_or_erratum")
             continue
         if len(words) < cfg.min_words:
             counts["too_short"] += 1
+            outcome(rec, "too_short")
             continue
         if len(words) > cfg.max_words:
             counts["too_long"] += 1
+            outcome(rec, "too_long")
             continue
         if topic and topic.search(text + " " + " ".join(rec.get("mesh") or [])):
             counts["excluded_topic"] += 1
+            outcome(rec, "excluded_topic")
             continue
         key = hashlib.sha256(" ".join(words).encode()).digest()
         if key in seen_exact:
             counts["exact_duplicate"] += 1
+            outcome(rec, "exact_duplicate")
             continue
         seen_exact.add(key)
         if near.seen(text):
             counts["near_duplicate"] += 1
+            outcome(rec, "near_duplicate")
             continue
         doc = {tuple(words[i : i + cfg.ngram]) for i in range(len(words) - cfg.ngram + 1)}
         shared = doc & wanted
         hit_before |= shared
         if shared & blocking:
             counts["contaminated"] += 1
+            outcome(rec, "contaminated")
             dropped_ids.write(str(rec["id"]) + "\n")
             continue
         hit_after |= shared
         split = split_of(str(rec["id"]), cfg.val_fraction, cfg.salt)
         shards.write(split, {"id": rec["id"], "text": text, "year": rec.get("year")})
         counts["kept"] += 1
+        outcome(rec, "kept")
         if rec.get("year"):
             years[int(rec["year"]) // 10 * 10] += 1
 
@@ -252,6 +274,7 @@ def build(
         "near_dup_candidates": near.candidates,
         "decades": {str(k): v for k, v in sorted(years.items())},
         "contamination": contamination,
+        "linked": {k: dict(v) for k, v in sorted(linked.items())},
         "files": files,
         "seconds": round(time.time() - t0, 1),
     }
@@ -312,6 +335,27 @@ def render_card(manifest: dict[str, Any], name: str = "PubMed abstracts, cleaned
             f"| {name_} | {before[name_]['items']:,} | {before[name_]['contaminated']:,} | "
             f"{after[name_]['contaminated']:,} |"
         )
+    for name_, outcomes in (manifest.get("linked") or {}).items():
+        found = sum(outcomes.values())
+        lines += [
+            "",
+            f"## Ground truth: {name_} source abstracts",
+            "",
+            f"{found:,} of the corpus records are the very abstracts {name_} items were "
+            "built from (matched by PMID). Where they left the pipeline:",
+            "",
+            "| Outcome | Records |",
+            "| --- | --- |",
+        ]
+        lines += [f"| {k.replace('_', ' ')} | {v:,} |" for k, v in sorted(outcomes.items())]
+        caught = outcomes.get("contaminated", 0)
+        kept = outcomes.get("kept", 0)
+        if caught + kept:
+            lines += [
+                "",
+                "Of those that reached the contamination check, the 13-gram check removed "
+                f"{caught:,} of {caught + kept:,} ({caught / (caught + kept):.0%}).",
+            ]
     lines += [
         "",
         "## Shards",

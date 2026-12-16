@@ -30,6 +30,19 @@ def baseline_names(year_prefix: str, first: int, count: int) -> list[str]:
     return [f"{year_prefix}n{i:04d}.xml.gz" for i in range(first, first + count)]
 
 
+def spread_names(index_html: str, prefix: str, count: int) -> list[str]:
+    """``count`` file names evenly spaced over the whole baseline (oldest to newest
+    PMIDs). The first files hold only the oldest citations, so a sample that is meant
+    to stand for PubMed has to be spread out."""
+    names = sorted(set(re.findall(rf"({prefix}n\d{{4}}\.xml\.gz)(?!\.md5)", index_html)))
+    if not names:
+        raise ValueError(f"no {prefix} files listed")
+    if count >= len(names):
+        return names
+    step = len(names) / count
+    return [names[int(i * step)] for i in range(count)]
+
+
 def latest_prefix(index_html: str) -> str:
     """The newest ``pubmedYY`` prefix listed in the baseline directory page."""
     found = sorted(set(re.findall(r"(pubmed\d\d)n\d{4}\.xml\.gz", index_html)))
@@ -58,13 +71,19 @@ def _get(url: str, retries: int = 4) -> bytes:
     raise RuntimeError("unreachable")
 
 
-def fetch(out_dir: Path, count: int, first: int = 1, prefix: str | None = None) -> list[Path]:
-    """Download baseline files (skipping ones already present with a matching MD5)."""
+def fetch(
+    out_dir: Path, count: int, first: int = 1, prefix: str | None = None, spread: bool = False
+) -> list[Path]:
+    """Download baseline files (skipping ones already present with a matching MD5):
+    ``count`` files from number ``first`` on, or, with ``spread``, ``count`` files
+    evenly spaced over the whole baseline."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    prefix = prefix or latest_prefix(_get(BASELINE_URL).decode("utf-8", "replace"))
+    index = _get(BASELINE_URL).decode("utf-8", "replace")
+    prefix = prefix or latest_prefix(index)
+    names = spread_names(index, prefix, count) if spread else baseline_names(prefix, first, count)
     paths = []
-    for name in baseline_names(prefix, first, count):
+    for name in names:
         dest = out_dir / name
         expected = _get(BASELINE_URL + name + ".md5").decode().split("=")[-1].strip()
         if not (dest.exists() and md5_file(dest) == expected):

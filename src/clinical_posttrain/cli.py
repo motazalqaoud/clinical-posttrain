@@ -77,7 +77,9 @@ def cmd_qa(args: argparse.Namespace) -> int:
 def cmd_pubmed_fetch(args: argparse.Namespace) -> int:
     from clinical_posttrain.data.pubmed import fetch
 
-    paths = fetch(Path(args.out), args.files, first=args.first, prefix=args.prefix)
+    paths = fetch(
+        Path(args.out), args.files, first=args.first, prefix=args.prefix, spread=args.spread
+    )
     print(f"{len(paths)} baseline files in {args.out} (MD5 checked)")
     return 0
 
@@ -99,14 +101,24 @@ def cmd_corpus(args: argparse.Namespace) -> int:
         )
     evals = {Path(e).stem: _eval_items(e) for e in args.eval}
     inputs = [{"name": f.name, "md5": pubmed.md5_file(f)} for f in files]
+    # PubMedQA items carry the PMID of the abstract they were built from.
+    links = {
+        "pmid-" + i.split(":", 1)[1]: name
+        for name, items in evals.items()
+        for i in items
+        if i.startswith("pubmedqa:")
+    }
 
     def records() -> Iterator[dict[str, Any]]:
         for f in files:
             yield from pubmed.parse(f)
 
-    m = corpus.build(records(), evals, Path(args.out), cfg, inputs=inputs, progress=print)
+    m = corpus.build(
+        records(), evals, Path(args.out), cfg, inputs=inputs, links=links, progress=print
+    )
     (Path(args.out) / "DATA_CARD.md").write_text(corpus.render_card(m), encoding="utf-8")
-    print(json.dumps({k: m[k] for k in ("version", "counts", "contamination")}, indent=2))
+    keys = ("version", "counts", "contamination", "linked")
+    print(json.dumps({k: m[k] for k in keys}, indent=2), flush=True)
     return 0
 
 
@@ -286,6 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--files", type=int, required=True, help="how many baseline files")
     p.add_argument("--first", type=int, default=1)
     p.add_argument("--prefix", default=None, help="e.g. pubmed26 (default: newest)")
+    p.add_argument("--spread", action="store_true", help="evenly spaced over the baseline")
     p.add_argument("--out", default="data/raw/pubmed")
     p.set_defaults(func=cmd_pubmed_fetch)
 
