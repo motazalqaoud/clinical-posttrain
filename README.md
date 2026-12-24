@@ -189,7 +189,7 @@ flowchart TD
 | `src/clinical_posttrain/report` | Analysis, Markdown report, self-refreshing HTML dashboard |
 | `experiments/v1` to `v4` | One driver per experiment; each reruns end to end and skips finished steps |
 | `docs/` | The write-up ([report.md](docs/report.md)) and the figures in this README |
-| `configs/`, `scripts/slurm/` | Stage, data and eval configs; cluster submission scripts |
+| `configs/` | Stage, data and eval configs |
 
 ## Install
 
@@ -303,11 +303,8 @@ clinical-posttrain pubmed-fetch --files 100 --spread --out pubmed/baseline
 clinical-posttrain corpus pubmed/baseline --eval work-v2/data/evals/*.jsonl --out pubmed/corpus
 ```
 
-On a Slurm cluster, from the folder holding both repositories:
-`bash clinical-posttrain/scripts/slurm/setup.sh` once on a login node, then
-`bash clinical-posttrain/scripts/slurm/submit.sh` (a preflight job, then the full run
-if it passes). Results: `work-v1/RESULTS.md` and `work-v1/results-v1.tgz` (no weights,
-machine paths removed).
+Each driver writes `RESULTS*.md` and a summary JSON to its `--work` folder, resumes
+where it stopped, and skips finished steps.
 
 ## What the analysis computes
 

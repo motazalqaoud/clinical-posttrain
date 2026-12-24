@@ -29,7 +29,7 @@
 
 - Experiment v1 results: SFT then GRPO of Qwen2.5-1.5B-Instruct on decontaminated
   MedMCQA train, 22 checkpoints scored on three eval sets; one traced regression.
-- Experiment driver and Slurm scripts; answers allowed 16 new tokens.
+- Experiment driver; answers allowed 16 new tokens.
 
 ## 0.1.0 (2026-12-13)
 
